@@ -180,6 +180,28 @@ function _intgState(kind, text) {
     return `<span class="intg-state${kind ? ' is-' + kind : ''}"><i></i>${escapeHtml(text)}</span>`;
 }
 
+function _channelConnectionState(ch) {
+    if (_weixinWaiting(ch)) {
+        return _intgState('wait', t(ch.login_status === 'scanned' ? 'channels_state_scanned' : 'channels_state_login'));
+    }
+    if (ch.connection_status === 'connected') return _intgState('connected', t('channels_state_connected'));
+    if (ch.connection_status === 'connecting' || ch.connection_status === 'checking') {
+        return _intgState('wait', t('channels_state_connecting'));
+    }
+    if (ch.connection_status === 'failed') return _intgState('error', t('channels_state_failed'));
+    return _intgState('on', t('channels_state_on'));
+}
+
+function _channelConnectionErrorText(code) {
+    const keys = {
+        invalid_credentials: 'channels_error_invalid_credentials',
+        network: 'channels_error_network',
+        not_running: 'channels_error_not_running',
+        startup_failed: 'channels_error_startup_failed',
+    };
+    return t(keys[code] || 'channels_error_startup_failed');
+}
+
 function _channelAccessSummary(ch) {
     if (ch.personal) return t('channel_access_sum_owner');
     if (ch.access_others === 'blocked') return t('channel_access_sum_admins');
@@ -205,9 +227,7 @@ function channelRowHtml(ch) {
                 data-tooltip="${_attr(shown.map(a => a.name || a.id).join(', '))}">${shown.slice(0, 3).map(a => agentAvatarHTML(a, 20)).join('')}</span>`);
         }
     }
-    const state = waiting
-        ? _intgState('wait', t(ch.login_status === 'scanned' ? 'channels_state_scanned' : 'channels_state_login'))
-        : _intgState('on', t('channels_state_on'));
+    const state = _channelConnectionState(ch);
 
     return `<div class="intg-row" id="intg-row-${iid}" data-open="channel" data-id="${iid}">
             <span class="intg-icon"><i class="${channelIconClass(ch)}"></i></span>
@@ -489,12 +509,64 @@ function renderChannelDetail(ch, withConn) {
     sub.classList.toggle('hidden', !_isChannelInstance(ch));
     if (withConn) {
         const conn = document.getElementById('intg-detail-conn');
-        conn.innerHTML = `<div id="channel-card-${_attr(ch.iid)}">${_channelConnHtml(ch)}</div>`;
+        conn.innerHTML = `${_channelConnectionHtml(ch)}<div id="channel-card-${_attr(ch.iid)}">${_channelConnHtml(ch)}</div>`;
         bindSecretFieldEvents(conn);
     }
     // Only the account's owner can message a personal channel, so there is no one to grant access to.
     document.querySelector('#intg-detail-tabs [data-tab="access"]').classList.toggle('hidden', !!ch.personal);
     _renderChannelAgent(ch);
+}
+
+function _channelConnectionHtml(ch) {
+    if (!ch.connection_status) return '';
+    const failed = ch.connection_status === 'failed';
+    const connected = ch.connection_status === 'connected';
+    const checking = ch.connection_status === 'connecting' || ch.connection_status === 'checking';
+    const text = failed
+        ? _channelConnectionErrorText(ch.connection_error)
+        : t(connected ? 'channels_state_connected' : 'channels_state_connecting');
+    const tone = failed ? 'is-error' : (connected ? 'is-success' : 'is-info');
+    return `<div class="share-callout ${tone} items-center mb-5">
+        <i class="fas ${failed ? 'fa-circle-exclamation' : (connected ? 'fa-circle-check' : 'fa-spinner fa-spin')}" style="margin-top:0"></i>
+        <span class="flex-1">${escapeHtml(text)}</span>
+        <button type="button" onclick="checkChannelConnection('${_attr(ch.name)}', '${_attr(ch.iid)}')"
+            class="text-xs font-medium text-primary-600 dark:text-primary-300 hover:underline disabled:opacity-50 disabled:no-underline"
+            ${checking ? 'disabled' : ''}>
+            ${escapeHtml(t(checking ? 'channels_state_connecting' : 'channels_check_connection'))}
+        </button>
+    </div>`;
+}
+
+function checkChannelConnection(chName, iid) {
+    const current = _findChannelRow(iid);
+    if (current) {
+        current.connection_status = 'checking';
+        renderIntegrations();
+        if (_chDetail && _chDetail.iid === iid) renderChannelDetail(current, true);
+    }
+    fetch('/api/channels', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'check_connection', channel: chName, instance_id: iid || '' })
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.status !== 'success') throw new Error(data.message || t('channels_check_failed'));
+        _wsToast(t('channels_checking'));
+        let attempts = 0;
+        const refresh = () => loadChannelsView().then(() => {
+            const latest = _findChannelRow(iid);
+            if (latest && _chDetail && _chDetail.iid === iid) renderChannelDetail(latest, true);
+            attempts += 1;
+            if (latest && ['connected', 'failed'].includes(latest.connection_status)) return;
+            if (attempts < 10) setTimeout(refresh, 1000);
+        });
+        setTimeout(refresh, 700);
+    })
+    .catch(e => {
+        _wsToast(e.message || t('channels_check_failed'));
+        loadChannelsView();
+    });
 }
 
 function _channelConnHtml(ch) {

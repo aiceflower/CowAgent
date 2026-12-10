@@ -56,9 +56,17 @@
 .intg-state { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 12px; font-weight: 400; color: rgb(var(--cw-slate-400)); }
 .intg-state i { width: 6px; height: 6px; border-radius: 50%; background: rgb(var(--cw-slate-300)); }
 .intg-state.is-on i { background: rgb(var(--cw-primary-400)); }
+.intg-state.is-connected { color: #15803d; background: #dcfce7; border-radius: 9999px; padding: 3px 8px; font-weight: 500; }
+.intg-state.is-connected i { background: #22c55e; }
+.dark .intg-state.is-connected { color: #86efac; background: rgba(34, 197, 94, .14); }
 .intg-state.is-wait { color: #d97706; }
 .intg-state.is-wait i { background: #f59e0b; }
 .dark .intg-state.is-wait { color: #fbbf24; }
+.intg-state.is-error { color: #dc2626; }
+.intg-state.is-error i { background: #ef4444; }
+.dark .intg-state.is-error { color: #fca5a5; }
+.share-callout.is-success { color: #15803d; background: #f0fdf4; border-color: #bbf7d0; }
+.dark .share-callout.is-success { color: #86efac; background: rgba(34, 197, 94, .1); border-color: rgba(34, 197, 94, .25); }
 .dark .intg-state i { background: rgb(var(--cw-slate-600)); }
 .dark .intg-state.is-on i { background: rgb(var(--cw-primary-400)); }
 
