@@ -176,6 +176,50 @@ class ChannelsHandler:
         return "unknown"
 
     @staticmethod
+    def _connection_error_code(error) -> str:
+        """Return a safe UI error category without exposing credentials or URLs."""
+        text = str(error or "").lower()
+        if any(token in text for token in ("invalid bot_id", "invalid bot id", "secret", "credential")):
+            return "invalid_credentials"
+        if any(token in text for token in ("timeout", "timed out", "network", "connection", "unreachable")):
+            return "network"
+        return "startup_failed"
+
+    @classmethod
+    def _get_connection_status(cls, instance_id: str) -> dict:
+        """Read one live channel's authentication state for the integrations UI."""
+        mgr = _live_channel_manager()
+        channel = mgr.get_channel(instance_id) if mgr else None
+        if channel is None:
+            return {"connection_status": "failed", "connection_error": "not_running"}
+
+        error = getattr(channel, "_startup_error", None)
+        if error:
+            return {
+                "connection_status": "failed",
+                "connection_error": cls._connection_error_code(error),
+            }
+
+        # A WeCom websocket can disconnect after an earlier successful startup.
+        # Its live flag is more accurate than the one-shot startup event.
+        if getattr(channel, "channel_type", "") == "wecom_bot" and getattr(channel, "mode", "websocket") == "websocket":
+            return {"connection_status": "connected" if getattr(channel, "_connected", False) else "connecting"}
+
+        event = getattr(channel, "_startup_event", None)
+        if event is not None and event.is_set():
+            return {"connection_status": "connected"}
+        return {"connection_status": "connecting"}
+
+    @classmethod
+    def _attach_connection_status(cls, cards: list, key: str) -> None:
+        """Attach real connection state to WeCom cards; other channel UI is unchanged."""
+        for card in cards:
+            if card.get("name") != "wecom_bot" and card.get("channel_type") != "wecom_bot":
+                continue
+            instance_id = card.get(key) or "wecom_bot"
+            card.update(cls._get_connection_status(instance_id))
+
+    @staticmethod
     def _mask_secret(value: str) -> str:
         return mask_key(value)
 
@@ -367,6 +411,8 @@ class ChannelsHandler:
                 ch["session_namespace"] = view.get("session_namespace", False)
             self._attach_access(channels, "name")
             self._attach_access(instance_cards, "instance_id")
+            self._attach_connection_status(channels, "name")
+            self._attach_connection_status(instance_cards, "instance_id")
             multi_agent = self._multi_agent_mode()
             payload = {
                 "status": "success",
@@ -409,6 +455,8 @@ class ChannelsHandler:
             instance_id = (body.get("instance_id") or "").strip()
             if action == "set_project":
                 return self._handle_set_project(channel_name, instance_id, body.get("project_dir", ""))
+            if action == "check_connection":
+                return self._handle_connection_check(channel_name, instance_id)
             if action.startswith("access_"):
                 return self._handle_access(action, channel_name, instance_id or channel_name, body)
             # A multi-instance-ready type (feishu) is only an *instance* when it
@@ -644,6 +692,22 @@ class ChannelsHandler:
     @staticmethod
     def _channel_mgr():
         return _live_channel_manager()
+
+    def _handle_connection_check(self, channel_name: str, instance_id: str):
+        """Restart one live channel so it performs authentication again."""
+        target = instance_id or channel_name
+        mgr = self._channel_mgr()
+        if mgr is None or mgr.get_channel(target) is None:
+            return json.dumps({"status": "error", "message": "channel is not running"})
+
+        def _restart():
+            try:
+                mgr.restart(target)
+            except Exception as e:
+                logger.error(f"[WebChannel] Failed to check channel '{target}': {e}", exc_info=True)
+
+        threading.Thread(target=_restart, daemon=True).start()
+        return json.dumps({"status": "success", "connection_status": "connecting"})
 
     def _clean_credentials(self, channel_name: str, updates: dict) -> dict:
         """Keep only real, unmasked credential values for this channel type."""

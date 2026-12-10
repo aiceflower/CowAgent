@@ -59,6 +59,9 @@
 .intg-state.is-wait { color: #d97706; }
 .intg-state.is-wait i { background: #f59e0b; }
 .dark .intg-state.is-wait { color: #fbbf24; }
+.intg-state.is-error { color: #dc2626; }
+.intg-state.is-error i { background: #ef4444; }
+.dark .intg-state.is-error { color: #fca5a5; }
 .dark .intg-state i { background: rgb(var(--cw-slate-600)); }
 .dark .intg-state.is-on i { background: rgb(var(--cw-primary-400)); }
 
