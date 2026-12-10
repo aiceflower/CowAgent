@@ -38,6 +38,13 @@ def test_disconnected_wecom_instance_is_reported_as_connecting():
     assert _status(_Channel()) == {"connection_status": "connecting"}
 
 
+def test_manual_check_is_reported_before_the_old_connection_stops():
+    channel = _Channel(connected=True)
+    channel._connection_checking = True
+
+    assert _status(channel) == {"connection_status": "checking"}
+
+
 def test_invalid_credentials_are_reported_without_the_original_error():
     result = _status(_Channel(error="invalid bot_id or secret: private details"))
 

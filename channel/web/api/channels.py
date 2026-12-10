@@ -193,6 +193,9 @@ class ChannelsHandler:
         if channel is None:
             return {"connection_status": "failed", "connection_error": "not_running"}
 
+        if getattr(channel, "_connection_checking", False):
+            return {"connection_status": "checking"}
+
         error = getattr(channel, "_startup_error", None)
         if error:
             return {
@@ -697,8 +700,10 @@ class ChannelsHandler:
         """Restart one live channel so it performs authentication again."""
         target = instance_id or channel_name
         mgr = self._channel_mgr()
-        if mgr is None or mgr.get_channel(target) is None:
+        channel = mgr.get_channel(target) if mgr else None
+        if channel is None:
             return json.dumps({"status": "error", "message": "channel is not running"})
+        channel._connection_checking = True
 
         def _restart():
             try:
@@ -707,7 +712,7 @@ class ChannelsHandler:
                 logger.error(f"[WebChannel] Failed to check channel '{target}': {e}", exc_info=True)
 
         threading.Thread(target=_restart, daemon=True).start()
-        return json.dumps({"status": "success", "connection_status": "connecting"})
+        return json.dumps({"status": "success", "connection_status": "checking"})
 
     def _clean_credentials(self, channel_name: str, updates: dict) -> dict:
         """Keep only real, unmasked credential values for this channel type."""

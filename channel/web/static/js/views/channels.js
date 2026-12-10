@@ -184,8 +184,10 @@ function _channelConnectionState(ch) {
     if (_weixinWaiting(ch)) {
         return _intgState('wait', t(ch.login_status === 'scanned' ? 'channels_state_scanned' : 'channels_state_login'));
     }
-    if (ch.connection_status === 'connected') return _intgState('on', t('channels_state_connected'));
-    if (ch.connection_status === 'connecting') return _intgState('wait', t('channels_state_connecting'));
+    if (ch.connection_status === 'connected') return _intgState('connected', t('channels_state_connected'));
+    if (ch.connection_status === 'connecting' || ch.connection_status === 'checking') {
+        return _intgState('wait', t('channels_state_connecting'));
+    }
     if (ch.connection_status === 'failed') return _intgState('error', t('channels_state_failed'));
     return _intgState('on', t('channels_state_on'));
 }
@@ -518,21 +520,30 @@ function renderChannelDetail(ch, withConn) {
 function _channelConnectionHtml(ch) {
     if (!ch.connection_status) return '';
     const failed = ch.connection_status === 'failed';
+    const connected = ch.connection_status === 'connected';
+    const checking = ch.connection_status === 'connecting' || ch.connection_status === 'checking';
     const text = failed
         ? _channelConnectionErrorText(ch.connection_error)
-        : t(ch.connection_status === 'connected' ? 'channels_state_connected' : 'channels_state_connecting');
-    const tone = failed ? 'is-error' : 'is-info';
+        : t(connected ? 'channels_state_connected' : 'channels_state_connecting');
+    const tone = failed ? 'is-error' : (connected ? 'is-success' : 'is-info');
     return `<div class="share-callout ${tone} items-center mb-5">
-        <i class="fas ${failed ? 'fa-circle-exclamation' : 'fa-circle-info'}" style="margin-top:0"></i>
+        <i class="fas ${failed ? 'fa-circle-exclamation' : (connected ? 'fa-circle-check' : 'fa-spinner fa-spin')}" style="margin-top:0"></i>
         <span class="flex-1">${escapeHtml(text)}</span>
         <button type="button" onclick="checkChannelConnection('${_attr(ch.name)}', '${_attr(ch.iid)}')"
-            class="text-xs font-medium text-primary-600 dark:text-primary-300 hover:underline">
-            ${escapeHtml(t('channels_check_connection'))}
+            class="text-xs font-medium text-primary-600 dark:text-primary-300 hover:underline disabled:opacity-50 disabled:no-underline"
+            ${checking ? 'disabled' : ''}>
+            ${escapeHtml(t(checking ? 'channels_state_connecting' : 'channels_check_connection'))}
         </button>
     </div>`;
 }
 
 function checkChannelConnection(chName, iid) {
+    const current = _findChannelRow(iid);
+    if (current) {
+        current.connection_status = 'checking';
+        renderIntegrations();
+        if (_chDetail && _chDetail.iid === iid) renderChannelDetail(current, true);
+    }
     fetch('/api/channels', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -542,14 +553,20 @@ function checkChannelConnection(chName, iid) {
     .then(data => {
         if (data.status !== 'success') throw new Error(data.message || t('channels_check_failed'));
         _wsToast(t('channels_checking'));
+        let attempts = 0;
         const refresh = () => loadChannelsView().then(() => {
-            const current = _findChannelRow(iid);
-            if (current && _chDetail && _chDetail.iid === iid) renderChannelDetail(current, true);
+            const latest = _findChannelRow(iid);
+            if (latest && _chDetail && _chDetail.iid === iid) renderChannelDetail(latest, true);
+            attempts += 1;
+            if (latest && ['connected', 'failed'].includes(latest.connection_status)) return;
+            if (attempts < 10) setTimeout(refresh, 1000);
         });
-        setTimeout(refresh, 1200);
-        setTimeout(refresh, 3500);
+        setTimeout(refresh, 700);
     })
-    .catch(e => _wsToast(e.message || t('channels_check_failed')));
+    .catch(e => {
+        _wsToast(e.message || t('channels_check_failed'));
+        loadChannelsView();
+    });
 }
 
 function _channelConnHtml(ch) {
