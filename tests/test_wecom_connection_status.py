@@ -39,10 +39,20 @@ def test_disconnected_wecom_instance_is_reported_as_connecting():
 
 
 def test_manual_check_is_reported_before_the_old_connection_stops():
-    channel = _Channel(connected=True)
-    channel._connection_checking = True
+    handler = channels_api.ChannelsHandler
+    with handler._connection_checks_lock:
+        handler._connection_checks["wecom_bot-test"] = float("inf")
 
-    assert _status(channel) == {"connection_status": "checking"}
+    try:
+        # The manager has a brief gap after removing the old instance and before
+        # registering its replacement; that gap must still read as checking.
+        with patch.object(channels_api, "_live_channel_manager", return_value=_Manager()):
+            assert handler._get_connection_status("wecom_bot-test") == {
+                "connection_status": "checking"
+            }
+    finally:
+        with handler._connection_checks_lock:
+            handler._connection_checks.pop("wecom_bot-test", None)
 
 
 def test_invalid_credentials_are_reported_without_the_original_error():

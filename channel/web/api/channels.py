@@ -30,6 +30,9 @@ from config import conf, get_data_root, get_weixin_credentials_path
 class ChannelsHandler:
     """API for managing external channel configurations (feishu, dingtalk, etc)."""
 
+    _connection_checks = {}
+    _connection_checks_lock = threading.Lock()
+
     CHANNEL_DEFS = OrderedDict([
         ("weixin", {
             "label": {"zh": "微信", "en": "WeChat"},
@@ -188,13 +191,17 @@ class ChannelsHandler:
     @classmethod
     def _get_connection_status(cls, instance_id: str) -> dict:
         """Read one live channel's authentication state for the integrations UI."""
+        with cls._connection_checks_lock:
+            deadline = cls._connection_checks.get(instance_id)
+            if deadline and deadline > time.time():
+                return {"connection_status": "checking"}
+            if deadline:
+                cls._connection_checks.pop(instance_id, None)
+
         mgr = _live_channel_manager()
         channel = mgr.get_channel(instance_id) if mgr else None
         if channel is None:
             return {"connection_status": "failed", "connection_error": "not_running"}
-
-        if getattr(channel, "_connection_checking", False):
-            return {"connection_status": "checking"}
 
         error = getattr(channel, "_startup_error", None)
         if error:
@@ -703,13 +710,21 @@ class ChannelsHandler:
         channel = mgr.get_channel(target) if mgr else None
         if channel is None:
             return json.dumps({"status": "error", "message": "channel is not running"})
-        channel._connection_checking = True
+        with self._connection_checks_lock:
+            self._connection_checks[target] = time.time() + 15
 
         def _restart():
             try:
                 mgr.restart(target)
+                restarted = mgr.get_channel(target)
+                event = getattr(restarted, "_startup_event", None) if restarted else None
+                if event is not None:
+                    event.wait(timeout=12)
             except Exception as e:
                 logger.error(f"[WebChannel] Failed to check channel '{target}': {e}", exc_info=True)
+            finally:
+                with self._connection_checks_lock:
+                    self._connection_checks.pop(target, None)
 
         threading.Thread(target=_restart, daemon=True).start()
         return json.dumps({"status": "success", "connection_status": "checking"})
