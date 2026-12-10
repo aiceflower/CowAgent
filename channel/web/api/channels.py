@@ -62,6 +62,12 @@ class ChannelsHandler:
             "fields": [
                 {"key": "wecom_bot_id", "label": "Bot ID", "type": "text"},
                 {"key": "wecom_bot_secret", "label": "Secret", "type": "secret"},
+                {
+                    "key": "wecom_bot_show_working_status",
+                    "label": "显示“正在处理…”",
+                    "type": "bool",
+                    "default": True,
+                },
             ],
         }),
         ("qq", {

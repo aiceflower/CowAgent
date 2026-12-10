@@ -53,6 +53,7 @@ CALLBACK_PATH = "/wecombot"
 # Wall-clock budget for one downloaded reply; the socket timeout alone never
 # stops a server that keeps trickling bytes.
 _MAX_REMOTE_MEDIA_SECONDS = 60
+_WORKING_STATUS_TEXT = "正在处理…"
 
 
 def _image_ext(content_type: str) -> str:
@@ -393,6 +394,7 @@ class WecomBotChannel(ChatChannel):
                 "response_url": response_url or "",
                 "delivered": False,  # final answer handed to WeCom via a poll
                 "url_sent": False,   # final answer pushed via response_url (active reply)
+                "placeholder": "",  # temporary status shown until visible Agent output arrives
             }
         return stream_id
 
@@ -442,12 +444,23 @@ class WecomBotChannel(ChatChannel):
         wecom_msg.stream_id = stream_id
         context["wecom_stream_id"] = stream_id
         context["on_event"] = self._make_callback_stream_callback(stream_id)
+        show_working_status = self.cfg("wecom_bot_show_working_status", True)
+        if show_working_status:
+            with self._callback_lock:
+                state = self._callback_streams.get(stream_id)
+                if state:
+                    state["current"] = _WORKING_STATUS_TEXT
+                    state["placeholder"] = _WORKING_STATUS_TEXT
         self.produce(context)
 
         # First passive reply: register the stream id, WeCom will poll for updates.
         return {
             "msgtype": "stream",
-            "stream": {"id": stream_id, "finish": False, "content": ""},
+            "stream": {
+                "id": stream_id,
+                "finish": False,
+                "content": _WORKING_STATUS_TEXT if show_working_status else "",
+            },
         }
 
     def _callback_handle_stream_poll(self, data: dict) -> dict:
@@ -468,6 +481,8 @@ class WecomBotChannel(ChatChannel):
             # answer is delivered later via response_url instead.
             finished = state["finished"]
             content = state["committed"] + state["current"]
+            if not content and not finished:
+                content = state.get("placeholder", "")
             images = state["images"] if finished else []
             if finished:
                 state["delivered"] = True
@@ -642,7 +657,16 @@ class WecomBotChannel(ChatChannel):
         context, wecom_msg = result
         wecom_msg.req_id = req_id
         if req_id:
-            context["on_event"] = self._make_stream_callback(req_id)
+            stream_callback = self._make_stream_callback(req_id)
+            context["on_event"] = stream_callback
+            if self.cfg("wecom_bot_show_working_status", True):
+                # Give the user immediate feedback while the Agent is preparing
+                # its first visible token. turn_start clears this placeholder,
+                # so the real answer continues in the same stream bubble.
+                stream_callback({
+                    "type": "message_update",
+                    "data": {"delta": _WORKING_STATUS_TEXT},
+                })
         from agent.team_addressing import stamp_speaker_from_channel
         stamp_speaker_from_channel(self, context, wecom_msg.content)
         self.produce(context)
@@ -750,6 +774,7 @@ class WecomBotChannel(ChatChannel):
             "current": "",
             "last_push_time": 0,
             "last_push_len": 0,
+            "replace_placeholder": False,
         }
 
         def _push_stream(state: dict, force: bool = False):
@@ -786,13 +811,16 @@ class WecomBotChannel(ChatChannel):
                 return
 
             if event_type == "turn_start":
+                if not state["committed"] and state["current"] == _WORKING_STATUS_TEXT:
+                    state["replace_placeholder"] = True
                 state["current"] = ""
 
             elif event_type == "message_update":
                 delta = data.get("delta", "")
                 if delta:
                     state["current"] += delta
-                    _push_stream(state)
+                    force = state.pop("replace_placeholder", False)
+                    _push_stream(state, force=force)
 
             elif event_type == "message_end":
                 tool_calls = data.get("tool_calls", [])
