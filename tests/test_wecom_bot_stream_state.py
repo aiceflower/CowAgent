@@ -1,5 +1,7 @@
 """A finished WeCom turn must free its stream state and close the stream,
 whatever the reply type, including when the media send raises."""
+from types import SimpleNamespace
+
 import pytest
 
 from bridge.context import Context, ContextType
@@ -64,6 +66,47 @@ def _collect(channel):
     sent = []
     channel._ws_send = sent.append
     return sent
+
+
+@pytest.mark.parametrize("enabled, expected", [(True, ["正在处理…"]), (False, [])])
+def test_working_status_follows_the_channel_setting(monkeypatch, enabled, expected):
+    channel = _channel()
+    channel._creds = {"wecom_bot_show_working_status": enabled}
+    channel._claim_message_id = lambda _msg_id: True
+    context = {}
+    msg = SimpleNamespace(content="hello", req_id="")
+    channel._build_context = lambda _body, _is_group: (context, msg)
+    deltas = []
+
+    def stream_callback(_req_id):
+        def on_event(event):
+            if event.get("type") == "message_update":
+                deltas.append(event.get("data", {}).get("delta"))
+        return on_event
+
+    channel._make_stream_callback = stream_callback
+    channel.produce = lambda _context: None
+    monkeypatch.setattr("agent.team_addressing.stamp_speaker_from_channel", lambda *_args: None)
+
+    channel._handle_msg_callback({
+        "headers": {"req_id": REQ_ID},
+        "body": {"msgid": "msg-working-status", "chattype": "single"},
+    })
+
+    assert deltas == expected
+    assert callable(context["on_event"])
+
+
+def test_turn_start_replaces_working_status_with_real_answer():
+    channel = _channel()
+    sent = _collect(channel)
+    event = channel._make_stream_callback(REQ_ID)
+    event({"type": "message_update", "data": {"delta": "正在处理…"}})
+
+    event({"type": "turn_start", "data": {}})
+    event({"type": "message_update", "data": {"delta": "最终回答"}})
+
+    assert sent[-1]["body"]["stream"]["content"] == "最终回答"
 
 
 def _stub_media_senders(channel):

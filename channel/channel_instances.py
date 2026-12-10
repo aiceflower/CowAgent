@@ -93,6 +93,7 @@ CREDENTIAL_KEYS: Dict[str, tuple] = {
         "wecom_bot_secret",
         "wecom_bot_token",
         "wecom_bot_encoding_aes_key",
+        "wecom_bot_show_working_status",
     ),
     const.WEIXIN: (
         "weixin_token",

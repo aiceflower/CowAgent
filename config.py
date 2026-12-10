@@ -221,6 +221,7 @@ available_setting = {
     # WeCom smart bot config (long connection mode)
     "wecom_bot_id": "",  # WeCom smart bot BotID
     "wecom_bot_secret": "",  # WeCom smart bot long-connection secret
+    "wecom_bot_show_working_status": True,  # Show an immediate "working" reply before agent output
     # WeCom smart bot transport mode: "websocket" (long connection) or "webhook" (HTTP callback)
     "wecom_bot_mode": "websocket",
     "wecom_bot_token": "",  # webhook mode: Token configured on the bot's receive-message URL
